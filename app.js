@@ -1,6 +1,6 @@
 /* 配筋検査アプリ：プログラム本体（index.html から読み込む。CSP のため画面に直接書かない） */
 "use strict";
-const APP_VERSION="2026.11.17-1";   /* アプリの版（変更して反映するたびに上げる。帳票タブの一番下に表示） */
+const APP_VERSION="2026.12.14-1";   /* アプリの版（変更して反映するたびに上げる。帳票タブの一番下に表示） */
 /* ===== データ（データファイル .json から読み込む。build.py が project_*.py から作る） ===== */
 let DATA=null, PROJECT={id:"",name:"",short:""};
 let SLAB={}, BEAM={}, COL={}, WALL={}, REFS=[], LIST_PAGES={}, SECT={}, GRID={}, INSPECTIONS=[], FIGS={};
@@ -1366,7 +1366,7 @@ async function pdfReportPages(){
     let rx=PDF_W-M; const py=M+56;
     if(d.finds.length) rx-=pdfPill(g,open? "未是正 "+open : "すべて是正済",rx,py,{size:20,right:true,bg:open?PC.ngbg:PC.okbg,fg:open?PC.ng:PC.ok})+12;
     rx-=pdfPill(g,"指摘 "+d.finds.length+"件",rx,py,{size:20,right:true,fg:PC.acc})+12;
-    pdfPill(g,"完了 "+tt.done+" / "+tt.all,rx,py,{size:20,right:true,fg:PC.acc});
+    pdfPill(g,"完了 "+(tt.done+tt.ng)+" / "+tt.all,rx,py,{size:20,right:true,fg:PC.acc});
     /* 工事名・検査日・担当者：枠で囲まず、小さな項目名＋太字の内容を横に並べる */
     const info=[["工事名称",PROJECT.name,700],["検査箇所",i.place,520],["検査日",fmtDate(h.date),210],["検査方法",h.method,230],["監理担当者",h.kanri,240],["現場担当者",h.genba,240],["是正確認者",h.zesei,220]];
     let xx=M; const iy=M+118;
