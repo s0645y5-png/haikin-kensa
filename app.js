@@ -1,6 +1,6 @@
 /* 配筋検査アプリ：プログラム本体（index.html から読み込む。CSP のため画面に直接書かない） */
 "use strict";
-const APP_VERSION="2026.12.14-1";   /* アプリの版（変更して反映するたびに上げる。帳票タブの一番下に表示） */
+const APP_VERSION="2026.12.16-2";   /* アプリの版（変更して反映するたびに上げる。帳票タブの一番下に表示） */
 /* ===== データ（データファイル .json から読み込む。build.py が project_*.py から作る） ===== */
 let DATA=null, PROJECT={id:"",name:"",short:""};
 let SLAB={}, BEAM={}, COL={}, WALL={}, REFS=[], LIST_PAGES={}, SECT={}, GRID={}, INSPECTIONS=[], FIGS={};
@@ -87,13 +87,7 @@ const SPEC = {
     {g:"開口補強", items:["縦","横","斜め"], dv:m=>m.o},
     {g:"共通", items:["幅止筋","鉄筋のあき","かぶり厚さ"], dv:()=>"幅止筋 D10@1,000"}],
     design:m=>[["壁厚",m.t],["縦筋",m.v],["横筋",m.h],["開口補強",m.o],["幅止筋","D10@1,000"]]},
-  sbeam:{label:"小梁", groups:[
-    {g:"断面サイズ", items:["幅","成"], dv:m=>m.bd},
-    {g:"主筋", items:["径","本数","継手","定着"]},
-    {g:"あばら筋", items:["径","ピッチ"], dv:m=>m.stp},
-    {g:"腹筋・幅止筋", items:["腹筋","幅止筋"], dv:m=>m.web||"—"},
-    {g:"共通", items:["鉄筋のあき","かぶり厚さ"]}],
-    design:m=>[["B×D",m.bd],...(m.pos||[]).map(p=>[p[0],"上 "+p[1]+" / 下 "+p[2]]),["STP",m.stp],["腹筋",m.web||"—"],["梁貫通",{fig:"梁貫通", text:"梁貫通補強要領"}]]},
+  /* 小梁：確認項目は大梁と同じ（2026.12.16 利用者の指示。下の SPEC.sbeam）。部材情報は位置（端部・中央など）ごとの主筋 */
   floor:{label:"床", groups:[
     {g:"厚さ・レベル", items:["厚さ","天端レベル"], dv:m=>"t = "+m.t},
     {g:"主筋・配力筋", items:["方向","径","ピッチ","継手","定着"], dv:m=>m.r},
@@ -103,6 +97,11 @@ const SPEC = {
 };
 SPEC.girder = Object.assign({}, SPEC.beam, {label:"大梁",
   design:m=>[["B×D",m.bd],["上端筋",m.top],["下端筋",m.bot],["STP",m.stp],["腹筋",m.web],["貫通補強",{fig:"梁貫通", text:"梁貫通補強要領による"}]]});
+SPEC.sbeam = Object.assign({}, SPEC.girder, {label:"小梁",
+  groups:SPEC.girder.groups.map(g=>g.g==="主筋"? Object.assign({},g,{dv:m=>(m.pos||[]).map(p=>p[0]+" 上 "+p[1]+" / 下 "+p[2]).join("　")}) : g),
+  design:m=>[["B×D",m.bd],...(m.pos||[]).map(p=>[p[0],"上 "+p[1]+" / 下 "+p[2]]),["STP",m.stp],["腹筋",m.web||"—"],["貫通補強",{fig:"梁貫通", text:"梁貫通補強要領による"}]]});
+/* 2026.12.16 より前の小梁の確認項目 → 今の項目（記録を引き継ぐ）。腹筋・幅止筋は今の項目にないので、記録は消さずに残しておく（orphanRes） */
+const SBEAM_OLD = {"断面サイズ/成":"断面サイズ/高さ", "あばら筋/径":"スタラップ/径", "あばら筋/ピッチ":"スタラップ/ピッチ"};
 const TYPES = ["slab","beam","girder","sbeam","floor","col","wall"];
 const typesHere = () => TYPES.filter(t=>insp().members.some(m=>m.t===t));
 function master(mem){
@@ -176,8 +175,12 @@ function fromStoreData(data){
     const id=safeId(rawId); if(!id || !d || typeof d!=="object") continue;
     const ms=(INSPECTIONS.find(i=>i.id===id)||{members:[]}).members, at={}; ms.forEach((m,i)=>at[m.uid]=i);
     const res={}, orphanRes={};
-    for(const [k,v] of Object.entries(d.res||{})){ if(!RES_VALUES.includes(v)) continue; const p=k.lastIndexOf("#"), mi=at[k.slice(0,p)]; if(mi!=null) res[mi+"|"+safeStr(k.slice(p+1),80)]=v; else orphanRes[safeStr(k,300)]=v; }
-    const finds=(Array.isArray(d.finds)?d.finds:[]).map(f=>{ const s=sanitizeFind(f); s.mi=at[s.mu]??null; return s; });
+    const valid=mi=>new Set(itemKeys(ms[mi].t)), vk={};   /* 部材の種別ごとの今の確認項目 */
+    const fix=(mi,key)=>{ if(mi==null) return key; if(ms[mi].t==="sbeam" && SBEAM_OLD[key]) return SBEAM_OLD[key]; return key; };
+    for(const [k,v] of Object.entries(d.res||{})){ if(!RES_VALUES.includes(v)) continue; const p=k.lastIndexOf("#"), mi=at[k.slice(0,p)];
+      const key=fix(mi,safeStr(k.slice(p+1),80)); const t=mi!=null&&ms[mi].t;
+      if(mi!=null && (vk[t]||(vk[t]=valid(mi))).has(key)) res[mi+"|"+key]=v; else orphanRes[safeStr(k,300)]=v; }
+    const finds=(Array.isArray(d.finds)?d.finds:[]).map(f=>{ const s=sanitizeFind(f); s.mi=at[s.mu]??null; if(s.item) s.item=fix(s.mi,s.item); return s; });
     const h=d.head||{}, head={date:safeDate(h.date)||today(), method:safeStr(h.method,20), kanri:safeStr(h.kanri,60), genba:safeStr(h.genba,60), zesei:safeStr(h.zesei,60)};
     const firstAt={}; for(const [u,t] of Object.entries(d.firstAt||{})) firstAt[safeStr(u,200)]=safeNum(t);
     out[id]={head, seq:Math.max(0,Math.floor(safeNum(d.seq))), res, finds, orphanRes, firstAt};
@@ -243,7 +246,7 @@ function memberStat(mi){
   if(d.finds.some(f=>f.mi===mi && f.status!=="done")) ng=true;
   return {n,total:keys.length,s: ng?"ng": n===0?"none": n===keys.length?"done":"part"};
 }
-/* 検査対象：図面タブの「検査対象を選ぶ」で決める（D().sel＝部材の固有ID）。まだ選んでいなければ全部材が対象 */
+/* 検査対象：キープランタブの「検査対象を選ぶ」で決める（D().sel＝部材の固有ID）。まだ選んでいなければ全部材が対象 */
 function isTarget(mi){ const d=D(), m=insp().members[mi]; return !d.sel || !!(m && d.sel[m.uid]); }
 function hasRecord(mi){ const d=D(), m=insp().members[mi]; return itemKeys(m.t).some(k=>d.res[mi+"|"+k]) || d.finds.some(f=>f.mi===mi); }
 /* 検査の検査対象の数（検査を選ぶ欄に出す。まだ選んでいなければ全部材） */
@@ -404,7 +407,7 @@ function listBody(){
       idx.map(i=>{const m=ms[i],st=memberStat(i);return `<button class="mbtn${UI.flash===i?" flash":""}${UI.seen===i?" seen":""}" id="tile-${i}" data-act="open" data-i="${i}" data-s="${st.s}"><span class="st"></span><span class="sym">${esc(m.sym)}</span><span class="loc">${esc(m.loc)}</span></button>`}).join("")}</div></section>`;
   };
   const body=typesHere().map(sec).join("");
-  if(!ms.some((_,i)=>isTarget(i))) return `<div class="empty">検査対象がまだありません。<br>図面タブの「検査対象を選ぶ」で、検査する部材をタップして選んでください。</div>`;
+  if(!ms.some((_,i)=>isTarget(i))) return `<div class="empty">検査対象がまだありません。<br>キープランタブの「検査対象を選ぶ」で、検査する部材をタップして選んでください。</div>`;
   return body || `<div class="empty">当てはまる部材がありません。</div>`;
 }
 function viewList(){
@@ -525,7 +528,7 @@ function viewCard(mi){
   ${sectFor(m)?sectPanel(m,mi):""}
   <dl class="design">${design}</dl>
   <div class="groups">${groups}</div>
-  <div class="cardbtns"><button class="btn" data-act="addfind">＋ この部材に指摘を追加</button>${hotspot(S.cur,m)?`<button class="btn" data-act="where" data-i="${mi}">図面で場所を見る</button>`:""}</div>
+  <div class="cardbtns"><button class="btn" data-act="addfind">＋ この部材に指摘を追加</button>${hotspot(S.cur,m)?`<button class="btn" data-act="where" data-i="${mi}">キープランで場所を見る</button>`:""}</div>
   </div>
   <div style="height:56px"></div>
   <div class="card-foot"><button class="btn" data-act="prev" ${stepTarget(mi,-1)==null?"disabled":""}>‹ 前</button><button class="btn primary" data-act="allok">残りを全て ✓</button><button class="btn" data-act="next" ${stepTarget(mi,1)==null?"disabled":""}>次 ›</button></div>`;
@@ -544,7 +547,7 @@ function refreshCard(mi){
 function viewPlan(){
   const d=D(), i=insp();
   const pins=d.finds.filter(f=>f.pin).map(f=>`<button class="pin ${f.status==="done"?"done":""}" style="left:${safeNum(f.pin.x)}%;top:${safeNum(f.pin.y)}%" data-act="editfind" data-id="${esc(f.id)}" aria-label="指摘${esc(f.no)}">${esc(f.no)}</button>`).join("");
-  const pick=UI.pick?`<div class="pickmsg"><span>指摘 ${UI.draft?.no??""} の位置を図面上でタップ</span><button data-act="pickcancel">やめる</button></div>`:"";
+  const pick=UI.pick?`<div class="pickmsg"><span>指摘 ${UI.draft?.no??""} の位置をキープラン上でタップ</span><button data-act="pickcancel">やめる</button></div>`:"";
   if(!i.plan) return pick+`<div class="empty">この検査にはキープランの図がありません。</div>`;
   const ed=UI.selEdit&&UI.selEdit.cur===S.cur? UI.selEdit : null;   /* 検査対象を選んでいる途中 */
   const hs=i.members.map((m,mi)=>{const b=hotspot(i.id,m); if(!b) return "";
@@ -654,7 +657,7 @@ function findCard(f){
    <p>${esc(f.text)}</p>
    ${f.photos.length?`<div class="thumbs">${f.photos.map(p=>`<figure><img data-photo="${esc(p)}" alt="指摘${f.no}の写真"></figure>`).join("")}</div>`:""}
    ${f.status==="done"?`<div class="note">確認方法：${esc(f.method||"")}</div>`:""}
-   <div class="acts"><button class="btn" data-act="editfind" data-id="${esc(f.id)}">編集</button>${f.status==="done"?`<button class="btn" data-act="undone" data-id="${esc(f.id)}">未是正に戻す</button>`:`<button class="btn primary" data-act="done" data-id="${esc(f.id)}">是正確認した</button>`}${f.pin?`<button class="btn" data-act="showpin" data-id="${esc(f.id)}">図面で見る</button>`:""}</div>
+   <div class="acts"><button class="btn" data-act="editfind" data-id="${esc(f.id)}">編集</button>${f.status==="done"?`<button class="btn" data-act="undone" data-id="${esc(f.id)}">未是正に戻す</button>`:`<button class="btn primary" data-act="done" data-id="${esc(f.id)}">是正確認した</button>`}${f.pin?`<button class="btn" data-act="showpin" data-id="${esc(f.id)}">キープランで見る</button>`:""}</div>
   </article>`;
 }
 /* 指摘タブ：この検査の指摘と、すべての検査の未是正の指摘（是正確認で現場を回るとき用）を切り替える */
@@ -729,7 +732,7 @@ function openFindSheet(draft){
       <span class="btn filebtn" style="text-align:center">📷 撮影<input type="file" accept="image/*" capture="environment" id="fs-cam" aria-label="撮影"></span>
       <span class="btn filebtn" style="text-align:center">写真を選ぶ<input type="file" accept="image/*" multiple id="fs-pick" aria-label="写真を選ぶ"></span>
     </div>
-    <button class="btn" data-act="pickpin">${draft.pin?"図面の位置を変更（記録済み）":"図面に位置を記録"}</button>
+    <button class="btn" data-act="pickpin">${draft.pin?"キープランの位置を変更（記録済み）":"キープランに位置を記録"}</button>
     <div class="two"><button class="btn" data-act="fcancel">${draft.isNew?"取り消す":"閉じる"}</button><button class="btn primary" data-act="fsave">保存</button></div>
     ${draft.isNew?"":`<button class="btn danger" data-act="fdelete">${UI.delArm?"本当に削除する":"この指摘を削除"}</button>`}
   </div></div>`;
@@ -1458,8 +1461,7 @@ function sectRows(t){
   const minus=(a,b)=>a.filter(x=>!b.includes(x));
   if(t==="col") return [[5,G("断面サイズ")],[4,minus(G("主筋"),["主筋/芯鉄筋・寄せ筋"])],[3,["主筋/芯鉄筋・寄せ筋"]],[2,G("フープ")],...(insp().colJoint?[[1,G("フープ")]]:[])];
   if(t==="beam") return [[7,G("断面サイズ")],[6,G("主筋")],[5,G("主筋")],[4,G("スタラップ")]];
-  if(t==="girder") return [[5,G("断面サイズ")],[4,G("主筋")],[3,G("主筋")],[2,G("スタラップ")]];
-  if(t==="sbeam") return [[5,G("断面サイズ")],[4,G("主筋")],[3,G("主筋")],[2,G("あばら筋")],[1,["腹筋・幅止筋/腹筋"]]];
+  if(t==="girder"||t==="sbeam") return [[5,G("断面サイズ")],[4,G("主筋")],[3,G("主筋")],[2,G("スタラップ")]];
   if(t==="wall") return [[6,G("縦筋")],[5,G("横筋")],[4,["開口補強/縦"]],[3,["開口補強/横"]],[2,["開口補強/斜め"]]];
   return [];
 }
@@ -1483,6 +1485,21 @@ function wallThickPos(g, r, ph){
   const tall=blobs.findIndex(o=>o.y1-o.y0>H*0.2); if(tall<1) return null;
   const txt=blobs.slice(0,tall).filter(o=>o.y1-o.y0>5).pop(); if(!txt) return null;
   return {x:x0+txt.b, y:top+(txt.y0+txt.y1)/2, h:txt.y1-txt.y0};
+}
+/* ページの下の方（高さの 55% より下）で、幅 w・高さ h（まわりに 10px の余白）が真っ白な場所を探す。
+   右端が rx、上端が ty に近いほど良い（縦のずれは2倍に数える）。4px 角の升目で調べる。見つからなければ null */
+function blankSpot(g, W, H, w, h, rx, ty){
+  const C=4, M=10, gw=Math.ceil(W/C), gh=Math.ceil(H/C), data=g.getImageData(0,0,W,H).data, ii=new Int32Array((gw+1)*(gh+1));
+  for(let cy=0;cy<gh;cy++){ let row=0;
+    for(let cx=0;cx<gw;cx++){ let dk=0;
+      for(let y=cy*C;y<Math.min(H,cy*C+C)&&!dk;y++) for(let x=cx*C;x<Math.min(W,cx*C+C);x++){ const p=(y*W+x)*4; if(Math.min(data[p],data[p+1],data[p+2])<160){ dk=1; break; } }
+      row+=dk; ii[(cy+1)*(gw+1)+cx+1]=ii[cy*(gw+1)+cx+1]+row; } }
+  const bw=Math.ceil((w+2*M)/C), bh=Math.ceil((h+2*M)/C), sum=(x,y)=>ii[(y+bh)*(gw+1)+x+bw]-ii[y*(gw+1)+x+bw]-ii[(y+bh)*(gw+1)+x]+ii[y*(gw+1)+x];
+  let best=null;
+  for(let y=Math.floor(gh*0.55);y<=gh-bh;y++) for(let x=gw-bw;x>=0;x--){ if(sum(x,y)) continue;
+    const px=x*C+M, py=y*C+M, sc=Math.max(0,rx-(px+w))+2*Math.abs(py-ty);
+    if(!best||sc<best.sc) best={sc,x:px,y:py}; break; }
+  return best;
 }
 async function pdfSectPages(){
   const i=insp(), d=D(), ms=i.members, first=d.firstAt||{};
@@ -1516,11 +1533,12 @@ async function pdfSectPages(){
         (st==="ng"?penCross:penCheck)(g,r[1]+w*0.87,cy,s,st==="ng"?PEN_NG:PEN_OK);
       }
     }
-    /* 検査日と監理担当者（右下、表題欄の上） */
+    /* 検査日と監理担当者：右下（表題欄の上）に近い、図も ✓ もない白い所に書く（断面リストに被らないように） */
     const st=fmtDate(d.head.date)+"　"+(d.head.kanri||"");
     g.font="34px "+PDF_FONT; const tw=g.measureText(st).width;
-    g.fillStyle="rgba(255,255,255,.85)"; g.fillRect(pg.w-tw-120,pg.h-300,tw+40,52);
-    pdfText(g,st,pg.w-100,pg.h-274,{size:34,align:"right",color:PEN_OK});
+    const sp=blankSpot(g,pg.w,pg.h,tw+40,52,pg.w-80,pg.h-300) || {x:pg.w-tw-120,y:pg.h-300};
+    g.fillStyle="rgba(255,255,255,.85)"; g.fillRect(sp.x,sp.y,tw+40,52);
+    pdfText(g,st,sp.x+tw+20,sp.y+26,{size:34,align:"right",color:PEN_OK});
     c.inkKey="s"+pn; pages.push(c);
   }
   return pages;
