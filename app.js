@@ -1,6 +1,6 @@
 /* 配筋検査アプリ：プログラム本体（index.html から読み込む。CSP のため画面に直接書かない） */
 "use strict";
-const APP_VERSION="2026.12.16-2";   /* アプリの版（変更して反映するたびに上げる。帳票タブの一番下に表示） */
+const APP_VERSION="2026.12.16-3";   /* アプリの版（変更して反映するたびに上げる。帳票タブの一番下に表示） */
 /* ===== データ（データファイル .json から読み込む。build.py が project_*.py から作る） ===== */
 let DATA=null, PROJECT={id:"",name:"",short:""};
 let SLAB={}, BEAM={}, COL={}, WALL={}, REFS=[], LIST_PAGES={}, SECT={}, GRID={}, INSPECTIONS=[], FIGS={};
@@ -159,6 +159,7 @@ function toStore(){
     const finds=d.finds.map(f=>{ const o=Object.assign({},f); if(f.mi!=null&&ms[f.mi]) o.mu=ms[f.mi].uid; delete o.mi; return o; });
     out.data[id]={head:d.head, seq:d.seq, res, finds, firstAt:d.firstAt||{}};
     if(d.sel) out.data[id].sel=Object.keys(d.sel);   /* 検査対象（部材の固有ID）。なければ全部材が対象 */
+    if(d.done && Object.keys(d.done).length) out.data[id].done=Object.keys(d.done);   /* 「完了」ボタンで完了にした部材（固有ID） */
   }
   return out;
 }
@@ -184,6 +185,7 @@ function fromStoreData(data){
     const h=d.head||{}, head={date:safeDate(h.date)||today(), method:safeStr(h.method,20), kanri:safeStr(h.kanri,60), genba:safeStr(h.genba,60), zesei:safeStr(h.zesei,60)};
     const firstAt={}; for(const [u,t] of Object.entries(d.firstAt||{})) firstAt[safeStr(u,200)]=safeNum(t);
     out[id]={head, seq:Math.max(0,Math.floor(safeNum(d.seq))), res, finds, orphanRes, firstAt};
+    if(Array.isArray(d.done)){ const dn={}; d.done.slice(0,5000).forEach(u=>{ const v=safeStr(u,300); if(v) dn[v]=1; }); out[id].done=dn; }
     if(Array.isArray(d.sel)){ const sel={}; d.sel.slice(0,5000).forEach(u=>{ const v=safeStr(u,300); if(v) sel[v]=1; }); out[id].sel=sel; }
   }
   return out;
@@ -244,11 +246,15 @@ function memberStat(mi){
   let n=0, ng=false;
   keys.forEach(k=>{const v=d.res[mi+"|"+k]; if(v){n++; if(v==="ng")ng=true}});
   if(d.finds.some(f=>f.mi===mi && f.status!=="done")) ng=true;
-  return {n,total:keys.length,s: ng?"ng": n===0?"none": n===keys.length?"done":"part"};
+  return {n,total:keys.length,s: ng?"ng": (n===keys.length||isDone(mi))?"done": n===0?"none":"part"};
 }
+/* 部材カードの「完了」ボタンで完了にした部材（✓が全部そろっていなくても完了とみなす。D().done＝部材の固有ID） */
+function isDone(mi){ const d=D(), m=insp().members[mi]; return !!(d.done && m && d.done[m.uid]); }
+/* 帳票に載せる「記録のある部材」：✓・×・－ のどれか、指摘、または「完了」 */
+function recorded(mi){ const d=D(), m=insp().members[mi]; return itemKeys(m.t).some(k=>d.res[mi+"|"+k]) || isDone(mi); }
 /* 検査対象：キープランタブの「検査対象を選ぶ」で決める（D().sel＝部材の固有ID）。まだ選んでいなければ全部材が対象 */
 function isTarget(mi){ const d=D(), m=insp().members[mi]; return !d.sel || !!(m && d.sel[m.uid]); }
-function hasRecord(mi){ const d=D(), m=insp().members[mi]; return itemKeys(m.t).some(k=>d.res[mi+"|"+k]) || d.finds.some(f=>f.mi===mi); }
+function hasRecord(mi){ const d=D(); return recorded(mi) || d.finds.some(f=>f.mi===mi); }
 /* 検査の検査対象の数（検査を選ぶ欄に出す。まだ選んでいなければ全部材） */
 function nTargets(i){ const sel=(S.data[i.id]||{}).sel; return sel? i.members.filter(m=>sel[m.uid]).length : i.members.length; }
 function totals(){
@@ -531,7 +537,7 @@ function viewCard(mi){
   <div class="cardbtns"><button class="btn" data-act="addfind">＋ この部材に指摘を追加</button>${hotspot(S.cur,m)?`<button class="btn" data-act="where" data-i="${mi}">キープランで場所を見る</button>`:""}</div>
   </div>
   <div style="height:56px"></div>
-  <div class="card-foot"><button class="btn" data-act="prev" ${stepTarget(mi,-1)==null?"disabled":""}>‹ 前</button><button class="btn primary" data-act="allok">残りを全て ✓</button><button class="btn" data-act="next" ${stepTarget(mi,1)==null?"disabled":""}>次 ›</button></div>`;
+  <div class="card-foot"><button class="btn" data-act="prev" ${stepTarget(mi,-1)==null?"disabled":""}>‹ 前</button><button class="btn${isDone(mi)?"":" primary"}" id="memdone" data-act="memdone">${isDone(mi)?"完了を取り消す":"完了"}</button><button class="btn" data-act="next" ${stepTarget(mi,1)==null?"disabled":""}>次 ›</button></div>`;
 }
 /* ✓・×・－を押したときは、カードを作り直さずに、各行の色・ボタンと件数・上の進み具合だけを書き換える
    （作り直すと断面リストの図も読み込み直しになり、一瞬白くなって引っかかるため）。カードが出ていなければ作り直す */
@@ -542,6 +548,7 @@ function refreshCard(mi){
   rows.forEach(r=>{ const b=r.querySelectorAll("button[data-key]"); if(!b.length) return;
     const v=d.res[mi+"|"+b[0].dataset.key]||""; r.dataset.v=v; b.forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.k===v))); });
   const st=memberStat(mi); n.firstChild.textContent=st.n;
+  const md=$("#memdone"); if(md){ md.textContent=isDone(mi)?"完了を取り消す":"完了"; md.classList.toggle("primary",!isDone(mi)); }
   renderTop();
 }
 function viewPlan(){
@@ -1058,14 +1065,13 @@ document.addEventListener("click", async e=>{
     if(d.res[key]) markFirst(UI.card);
     save(); refreshCard(UI.card); return;
   }
-  if(a==="allok"){ const mi=UI.card, cur=S.cur, u=ms[mi].uid, hadFirst=!!(d.firstAt&&d.firstAt[u]), set=[];
-    itemKeys(ms[mi].t).forEach(k=>{const key=mi+"|"+k; if(!d.res[key]){ d.res[key]="ok"; set.push(key); }}); markFirst(mi); save();
+  if(a==="memdone"){ const mi=UI.card, cur=S.cur, u=ms[mi].uid, hadFirst=!!(d.firstAt&&d.firstAt[u]), was=isDone(mi);
+    /* ✓が付いていない項目があっても、部材を完了とみなす（もう一度押すと取り消し）。✓・×・－ の記録は変えない */
+    d.done=d.done||{}; if(was) delete d.done[u]; else { d.done[u]=1; markFirst(mi); } save();
+    const undo=()=>{ if(was) d.done[u]=1; else { delete d.done[u]; if(!hadFirst && d.firstAt && !hasRecord(mi)) delete d.firstAt[u]; } save();
+      if(S.cur===cur && UI.tab==="list" && UI.card===mi) refreshCard(mi); else render(); toast("元に戻しました"); };
     const s=memberStat(mi);
-    /* 押し間違えたときのために、数秒だけ「元に戻す」を出す（このボタンで付けた✓だけを外す） */
-    toastAct(ms[mi].sym+"　"+(s.s==="ng"?"指摘あり":"完了"), set.length?"元に戻す":"", ()=>{
-      set.forEach(k=>{ if(d.res[k]==="ok") delete d.res[k]; });   /* その後に自分で変えた項目は残す */
-      if(!hadFirst && d.firstAt && !itemKeys(ms[mi].t).some(k=>d.res[mi+"|"+k])) delete d.firstAt[u]; save();
-      if(S.cur===cur && UI.tab==="list" && UI.card===mi) refreshCard(mi); else render(); toast("元に戻しました"); });
+    toastAct(ms[mi].sym+"　"+(was? "完了を取り消しました" : s.s==="ng"? "完了（未是正の指摘あり）" : "完了"), "元に戻す", undo);
     refreshCard(mi); return; }   /* 次の部材へは進まず、同じ部材のまま（位置もそのまま） */
   if(a==="addfind"){ openFindSheet(newDraft(UI.card,null)); return; }
   if(a==="sect"){ openSectViewer(insp().members[+el.dataset.i]); return; }
@@ -1294,8 +1300,8 @@ function fmtDate(s){ return s? s.replace(/-/g,"/") : ""; }
 /* 記録のある部材（帳票に載せる部材）。記録が1つもなければ全部材 */
 function recordedIdx(t){
   const d=D(), ms=insp().members, all=ms.map((m,i)=>m.t===t&&isTarget(i)?i:-1).filter(i=>i>=0);
-  const rec=all.filter(i=>itemKeys(t).some(k=>d.res[i+"|"+k]) || d.finds.some(f=>f.mi===i));
-  const anyRec=ms.some((m,i)=>itemKeys(m.t).some(k=>d.res[i+"|"+k]));
+  const rec=all.filter(i=>hasRecord(i));
+  const anyRec=ms.some((m,i)=>recorded(i));
   return anyRec? rec : all;
 }
 
@@ -1838,10 +1844,10 @@ async function exportXlsx(btn){
     const info=[["工事名称",PROJECT.name],["検査箇所",i.place],["検査日",h.date],["検査方法",h.method],["監理担当者",h.kanri],["現場担当者",h.genba],["是正確認者",h.zesei]];
     info.forEach(([k,v],j)=>{const r=ws.getRow(3+j); r.getCell(1).value=k; r.getCell(1).fill=hdrFill; r.getCell(1).border=B; ws.mergeCells(3+j,2,3+j,8); r.getCell(2).value=v||""; r.getCell(2).border=B; r.font=font;});
     let row=3+info.length+1;
-    const anyRec=ms.some((m,mi)=>itemKeys(m.t).some(k=>d.res[mi+"|"+k]));
+    const anyRec=ms.some((m,mi)=>recorded(mi));
     for(const t of typesHere()){
       let idx=ms.map((m,mi)=>m.t===t&&isTarget(mi)?mi:-1).filter(mi=>mi>=0);
-      if(anyRec) idx=idx.filter(mi=>itemKeys(t).some(k=>d.res[mi+"|"+k]) || d.finds.some(f=>f.mi===mi));
+      if(anyRec) idx=idx.filter(mi=>hasRecord(mi));
       if(!idx.length) continue;
       const title=ws.getRow(row); title.getCell(1).value=SPEC[t].label+"（"+idx.length+"部材）"; title.getCell(1).font={name:"游ゴシック",size:11,bold:true}; row++;
       const r1=ws.getRow(row), r2=ws.getRow(row+1);
