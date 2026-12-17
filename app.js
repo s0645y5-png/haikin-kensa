@@ -1,6 +1,6 @@
 /* 配筋検査アプリ：プログラム本体（index.html から読み込む。CSP のため画面に直接書かない） */
 "use strict";
-const APP_VERSION="2026.12.16-3";   /* アプリの版（変更して反映するたびに上げる。帳票タブの一番下に表示） */
+const APP_VERSION="2026.12.17-1";   /* アプリの版（変更して反映するたびに上げる。帳票タブの一番下に表示） */
 /* ===== データ（データファイル .json から読み込む。build.py が project_*.py から作る） ===== */
 let DATA=null, PROJECT={id:"",name:"",short:""};
 let SLAB={}, BEAM={}, COL={}, WALL={}, REFS=[], LIST_PAGES={}, SECT={}, GRID={}, INSPECTIONS=[], FIGS={};
@@ -26,11 +26,13 @@ function sanitizeDataset(ds){
   const grid={}; for(const [id,g] of Object.entries(ds.grid||{})){ const ax=o=>{ const r={}; for(const [k,v] of Object.entries(o||{})) r[safeNum(k)]=safeNum(v); return r; };
     grid[safeId(id)]={W:safeNum(g.W,1), H:safeNum(g.H,1), X:ax(g.X), Y:ax(g.Y)}; }
   const listPages={}; for(const [n,p] of Object.entries(ds.listPages||{})){ const img=safeImg(p&&p.img); if(img) listPages[safeNum(n)]={title:safeStr(p.title,120), w:safeNum(p.w,1), h:safeNum(p.h,1), img}; }
-  const sect={}; for(const [t,o] of Object.entries(ds.sect||{})){ if(!TYPES.includes(t)) continue; sect[t]={}; for(const [s,r] of Object.entries(o||{})){ if(Array.isArray(r)&&r.length===5) sect[t][safeStr(s,40)]=r.map(v=>safeNum(v)); } }
+  /* 断面リストの部材枠：種別 → 符号 → [ページ, x0, y0, x1, y1]。検査ごとの sect は、階で段が違う部材（例：B1階の柱）の差し替え */
+  const cleanSect=src=>{ if(!src||typeof src!=="object") return null; const out={}; for(const [t,o] of Object.entries(src)){ if(!TYPES.includes(t)) continue; out[t]={}; for(const [s,r] of Object.entries(o||{})){ if(Array.isArray(r)&&r.length===5) out[t][safeStr(s,40)]=r.map(v=>safeNum(v)); } } return out; };
+  const sect=cleanSect(ds.sect)||{};
   const plans={}; for(const [k,v] of Object.entries(ds.plans||{})) plans[safeStr(k,200)]=safeImg(v);
   const inspections=(Array.isArray(ds.inspections)?ds.inspections:[]).map(i=>({
     id:safeId(i.id), title:safeStr(i.title,120), place:safeStr(i.place,200), plan:safeStr(i.plan,200),
-    refs:i.refs? safeStr(i.refs,40) : null, mst:i.mst? safeStr(i.mst,40) : null, colJoint:!!i.colJoint,
+    refs:i.refs? safeStr(i.refs,40) : null, mst:i.mst? safeStr(i.mst,40) : null, colJoint:!!i.colJoint, sect:cleanSect(i.sect),
     members:(Array.isArray(i.members)?i.members:[]).filter(m=>m&&TYPES.includes(m.t)).map(m=>{
       const o={t:m.t, sym:safeStr(m.sym,40), a:safeStr(m.a,40), b:safeStr(m.b,40), loc:safeStr(m.loc,120)};
       if(m.box) o.box=num4(m.box); if(m.dir==="v") o.dir="v"; if(m.off!=null) o.off=safeNum(m.off); return o; })
