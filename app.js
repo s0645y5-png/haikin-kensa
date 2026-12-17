@@ -1,6 +1,6 @@
 /* 配筋検査アプリ：プログラム本体（index.html から読み込む。CSP のため画面に直接書かない） */
 "use strict";
-const APP_VERSION="2026.12.17-1";   /* アプリの版（変更して反映するたびに上げる。帳票タブの一番下に表示） */
+const APP_VERSION="2026.12.17-2";   /* アプリの版（変更して反映するたびに上げる。帳票タブの一番下に表示） */
 /* ===== データ（データファイル .json から読み込む。build.py が project_*.py から作る） ===== */
 let DATA=null, PROJECT={id:"",name:"",short:""};
 let SLAB={}, BEAM={}, COL={}, WALL={}, REFS=[], LIST_PAGES={}, SECT={}, GRID={}, INSPECTIONS=[], FIGS={};
@@ -197,6 +197,17 @@ let saveT=null; function save(){ if(!DATA) return; clearTimeout(saveT); saveT=se
 function flushSave(){ if(saveT!==null && DATA){ clearTimeout(saveT); saveT=null; dbPut("kv","state:"+PROJECT.id,toStore()); } if(INK) inkPersist(true); }
 document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState==="hidden") flushSave(); });
 window.addEventListener("pagehide", flushSave);
+/* 下のタブが画面のスクロールと一緒に動いてしまうのを防ぐ（iPhone の Safari）
+   ・ページ全体がピンチで拡大されると、下に固定したタブが拡大した画面と一緒に動くので、ページ全体の拡大は止める
+     （キープラン・構造図・断面リストの拡大は、それぞれの画面で別に行っているので使える）
+   ・文字を入れてキーボードを閉じたあと、タブの位置が戻らないことがあるので、位置を付け直す */
+document.addEventListener("gesturestart", e=>e.preventDefault(), {passive:false});
+function fixBars(){
+  const a=document.activeElement; if(a && a.matches && a.matches("input:not([type=file]),textarea,select")) return;
+  window.scrollTo(window.scrollX, window.scrollY);
+}
+document.addEventListener("focusout", ()=>setTimeout(fixBars,300));
+if(window.visualViewport) visualViewport.addEventListener("resize", ()=>setTimeout(fixBars,120));
 async function loadState(){
   const st=await dbGet("kv","state:"+PROJECT.id);
   S={cur:null, data:st?fromStoreData(st.data):{}};

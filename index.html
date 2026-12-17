@@ -34,6 +34,7 @@
   --part:#0a84ff;
   --ok:#30d158; --ok-soft:#0f2e19; --ng:#ff453a; --ng-soft:#3b1614; --na:#8e8e93; --na-soft:#2a2a2d; --shadow:none; color-scheme:dark}
 html,body{height:100%}
+html{touch-action:manipulation}  /* ダブルタップでページ全体が拡大されないように（拡大されると下のタブが画面と一緒に動く） */
 body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.5;-webkit-tap-highlight-color:transparent;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
